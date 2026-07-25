@@ -153,3 +153,32 @@ extra time buffer.
   2. **Smoke-test BioCLIP on MPS over the 72 images** — biggest unknown, retire it early.
   3. PCA/UMAP cluster plot colored by stage and by date.
   4. Then `src/biobench/manoomin/` off the fishnet template, with date-grouped splits.
+
+##July 25, 2026 (cont. 2): season-wide re-pull + 115 labels — dataset rebuilt
+**Decision: scale DATES, not frames per date.** Labeling more frames from the same 6 dates would have added ~zero information (frames within a date are the same scene an hour apart and share a label). The date is the statistical unit. So the first pass was rebuilt from a season-wide pull.
+
+**TIMEZONE BUG FOUND in the original `data_pull.py`.** Its "08:00-20:00" windows were **UTC**, but Bad River is UTC-5 in summer (CDT) — so it was really pulling **03:00-15:00 local**, and the first two frames of every survey date were shot before sunrise. Confirmed empirically on the existing images: mean brightness 14.9 at 08:00Z and 27.5 at 09:00Z, versus ~130 for daylight frames. That accounts for ~12 unusable dark frames in the old 72 and part of the 49/72 label gap.
+
+**New `data_pull_season.py`** (branch of `data_pull.py`): takes the window in LOCAL time and converts to UTC; walks a continuous date range instead of a fixed list; month-chunked queries; `--per-date N` thinning (N=1 picks the frame nearest 13:00 local, i.e. best light, not the 08:00 frame); resumable downloads; and a **no-auth `--survey` mode** that sizes a pull before committing to it (the metadata query is public; only the JPEGs are auth-walled).
+
+**Survey result, 2025-05-01 .. 2025-09-30, 08:00-18:00 local: 1427 images across 146 dates** (~10/date; 7 days missing to camera gaps).
+
+**Pulled 1 midday frame per date = 146 images, 146 dates, 0 failures.** Effective n went **6 -> 146 (24x)**. Kept to 1/date deliberately; the full 3/date (438) is a later dissertation task for the time-of-day stability component, and `season_prep.py` is built to absorb it with no schema change (new frames inherit their date's split via `date_local` and get `frame_rank > 0`).
+
+**New `season_first_pass/season_prep.py`** — successor to `biobench_prep.py`. Splits **by DATE not by image** (117 labeled / 29 holdout), carries `date_local` / `time_local` / `frame_rank` in the schema, writes the manifest atomically after every label, and **inherited all 6 existing labels automatically** (the new midday frame landed on the exact same file for each original survey date).
+
+**LABELED 115 of 117.** All 7 stages now populated (Submerged went 0 -> 16, bought by the May 1 start): Senescence 41, Emergent Leaf 34, Floating Leaf 32, Flowering 21, Shattering 16, Submerged 16, Seed Producing 14. 65 dates single-label, 41 two-stage, 9 three-stage.
+
+**Phenology validates end to end** — strict order, overlapping transitions, nothing out of sequence across 115 dates:
+Submerged (May 02-25) -> Floating Leaf (May 15-Jun 22) -> Emergent Leaf (Jun 10-Jul 22) -> Flowering (Jul 12-Aug 10) -> Seed Producing (Jul 26-Aug 12) -> Shattering (Jul 31-Aug 22) -> Senescence (Aug 07-Sep 30).
+This curve is a defensible result on its own, independent of any model.
+
+**Two labels to re-check:** `2025-05-20` (Floating Leaf only, but 05-19 and 05-21 are both Submerged+Floating Leaf) and `2025-08-07` (Seed+Shat+Sen, but 08-06 and 08-08 are Flw+Seed+Shat). Both are inherited from the original 6-date round — likely criteria drift between labeling sessions. The other four inherited labels are consistent with their neighbours.
+
+**Modeling cautions:** September is 28 consecutive Senescence dates, so discriminative signal lives May-Aug and classes are imbalanced (41 vs 14) — use **macro-F1, not accuracy**. And stage is nearly a deterministic function of date, so BioCLIP could score well off water colour / sun angle rather than plant morphology; the time-of-day stability check on the 438 is what would probe that.
+
+- Next (unchanged, now on real data):
+  1. Install `uv`, `uv sync` in the biobench clone.
+  2. **Smoke-test BioCLIP on MPS** — biggest unknown, retire it first.
+  3. PCA/UMAP cluster plot coloured by stage and by date.
+  4. Then `src/biobench/manoomin/` off the fishnet template, date-grouped splits.
