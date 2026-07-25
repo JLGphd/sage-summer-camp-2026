@@ -103,3 +103,53 @@ extra time buffer.
 ## 6. Track as you go
 - Keep a running log of decisions and why they were made
 - Note blockers as they come up, not after the fact
+
+## Running log
+
+##July 25, 2026: GBIF / iNaturalist dataset discovery
+- Found a GBIF occurrence dataset (very likely iNaturalist-sourced) with ~4762 images of the target species (Zizania palustris / manoomin), possibly carrying labels. Assessing how it fits BEFORE integrating.
+- Key reality: these are handheld, eye-level naturalist photos (close-ups of plants/panicles/seeds, habitat shots) — a large DOMAIN GAP from the fixed overhead W083 bottom-camera marsh frames that are our actual target. So iNat is pretraining/augmentation + reference material, NOT a substitute for labeling our own W083 images, and NOT our test set.
+- Where it fits, strongest to weakest:
+  1. Presence / species classifier ("is this manoomin?") — STRONG. Thousands of positives; can pull confusable graminoids (Phragmites, cattail, other Zizania spp.) as hard negatives.
+  2. Reference imagery for the 7-stage labeling guide — STRONG, immediate.
+  3. Embedding sanity check — feed iNat images through BioCLIP, confirm embeddings separate flowering vs. fruiting before trusting them on the hard W083 domain.
+  4. Phenology pretraining/augmentation — PARTIAL. iNat phenology annotations are coarse (flowering / fruiting / budding / none) and often blank; they map to only ~2 of our 7 stages (Flowering, Seed Producing). Submerged / Floating Leaf / Emergent Leaf / Shattering / Senescence are not in iNat's schema.
+- Verify before downloading ("may be labeled" is unconfirmed):
+  - Correct taxon (Z. palustris vs Z. aquatica / Z. latifolia — iNat can lump).
+  - How many are research-grade (community-confirmed ID) vs needs-ID.
+  - Actual phenology-annotation coverage — likely a fraction of the 4762.
+  - Per-image licenses (GBIF export includes a license field: CC0 / CC-BY / CC-BY-NC / all-rights-reserved) — matters for training and especially publishing.
+  - Cultural / data-sovereignty note still applies (CARE) even though these are public iNat photos.
+- How to pull: GBIF occurrence download (Darwin Core archive) or the GBIF API / `pygbif`; the multimedia extension carries image URLs + eventDate + lat/long + license.
+- Net: exciting mainly as a PRESENCE-classifier + reference-imagery win, and a modest phenology-pretraining win — the label-schema mismatch and domain gap mean it does NOT replace labeling our own W083 frames.
+- Next: verify taxon + label coverage on GBIF, then decide a two-track plan (Track A presence: iNat-heavy; Track B phenology on W083: iNat as pretraining/reference only).
+
+##July 25, 2026 (cont.): folder move, cleanup, BioBench recon
+**Repo locations moved.** Live repos are now under `~/VSCode/Repos/`, not `~/Repos/`. The old `~/Repos/Manoomin-Collective-Project` is a leftover stub (just a copy of this notes file, no `.git`) — left in place deliberately, but don't work in it.
+
+**Cleanups done:**
+- Deleted 74 macOS AppleDouble (`._*`) files from `biobench_first_pass/images/`. Folder is now exactly 72 real JPEGs, matching the 72-row manifest.
+- **Resolved the 146-vs-72 mystery from July 24: it was never `SOURCE_DIR`.** The extra ~74 "images" were AppleDouble files the SSD generates. `biobench_prep.py` already had the fix (`and not f.startswith('._')`); the stale copy inside `organize_photos.py` did not.
+- Stripped the duplicated prep script out of `organize_photos.py` (239 -> 94 lines). Kept the commented-out date-mover; removed only the outdated copy.
+- Anchored `OUTPUT_DIR` in `biobench_prep.py` to `os.path.dirname(os.path.abspath(__file__))` so it no longer depends on the working directory (it lives *inside* `biobench_first_pass/`, so the old `"./biobench_first_pass"` only worked from repo root).
+- Expanded `.gitignore`: imagery (`*.jpg` etc. and `biobench_first_pass/images/`) stays out of the repo — CARE/data-sovereignty, and the SSD is the source of truth. Scripts + `manifest.csv` are tracked.
+- `sage-image-test.py` is now empty (superseded by `data_pull.py`) — decide whether to `git rm` it.
+
+**Manifest status:** 72 rows, **49 labeled**. Stage counts: Floating Leaf 21, Emergent Leaf 19, Seed Producing 15, Flowering 8, Shattering 8, Senescence 8. **Submerged has 0 examples — only 6 of 7 stages are usable.** Labels track the season coherently (leaf stages in May/June -> flowering in July -> shattering/senescence by August), which is a good sign the labeling is real signal.
+
+**BioBench recon** (forked to `github.com/JLGphd/biobench`, cloned to `~/VSCode/Repos/biobench`):
+- It's a *frozen-embedding* benchmark — extract features once with a vision backbone, then fit a lightweight probe (SVM / small MLP / nearest-centroid). It never fine-tunes.
+- Each task = `src/biobench/<task>/__init__.py` exposing `benchmark(cfg) -> Report` and `bootstrap_scores(df)`. Entry point `benchmark.py`, driven by TOML configs, **dry-runs by default (`--no-dry-run` to actually run)**.
+- `src/biobench/fishnet/` is a near 1:1 template for us: multi-label binary traits, MLP probe on frozen features, macro-F1.
+- Adding our task = 3 edits: new `src/biobench/manoomin/__init__.py`; add a `manoomin: str = ""` field to the `Data` dataclass in `src/biobench/config.py`; a TOML pointing `data.manoomin` at our image dir. BioCLIP loads as `org = "open-clip"`, `ckpt = "hf-hub:imageomics/bioclip"`.
+- Env notes: needs Python >=3.12 (we have 3.11) but `uv` supplies its own, so **no system Python upgrade** — decided against it, since 3.14.6 is already present via Homebrew and has no torch wheels, and our working stack is global in 3.11 with no venv protecting it. Set `device = "mps"`. `torch.compile()` in fishnet's `get_features` is flaky on MPS. No `uv.lock` in the repo, so `uv sync` resolves fresh.
+
+**BIGGEST OPEN RISK — date leakage.** The 49 labels come from only 6 survey dates x 12 hourly frames, and frames within a date are the same scene with essentially one label. **Effective n is ~6, not 49.** The manifest's current random per-image `split` puts near-duplicate frames on both sides -> inflated, meaningless accuracy. Fix: split by DATE (leave-one-date-out CV across the 6 dates), report per-date. At n=6 the embedding cluster plot is a more defensible deliverable for 7/27 than any accuracy number.
+
+**Time estimate:** ~1-2 h to a cluster plot (needs only embeddings, NOT the task integration); +3-5 h for the full task with probe + bootstrap CIs.
+
+- Next:
+  1. Install `uv`, `uv sync` in the biobench clone.
+  2. **Smoke-test BioCLIP on MPS over the 72 images** — biggest unknown, retire it early.
+  3. PCA/UMAP cluster plot colored by stage and by date.
+  4. Then `src/biobench/manoomin/` off the fishnet template, with date-grouped splits.
