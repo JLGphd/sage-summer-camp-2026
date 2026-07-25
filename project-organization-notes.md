@@ -182,3 +182,36 @@ This curve is a defensible result on its own, independent of any model.
   2. **Smoke-test BioCLIP on MPS** — biggest unknown, retire it first.
   3. PCA/UMAP cluster plot coloured by stage and by date.
   4. Then `src/biobench/manoomin/` off the fishnet template, date-grouped splits.
+
+##July 25, 2026 (cont. 3): BioCLIP running — first embeddings and figures
+**Environment is up.** Installed `uv` 0.11.32 (single Rust binary in `~/.local/bin`, touches no Python). `uv sync` in the biobench clone built a `.venv` with **Python 3.14.6, torch 2.13.0, open_clip 3.3.0**, `biobench` importable, **MPS available**. The system 3.11 stack is completely untouched — `data_pull.py` etc. still run on it exactly as before. Note: uv resolved to torch 2.13.0, which *does* ship 3.14 wheels, so the earlier "3.14 has no torch wheels" worry was specific to the installed torch 2.4.1, not to a fresh resolve. Leaving the system Python alone was still right, for isolation reasons.
+
+**BIOCLIP SMOKE TEST PASSED ON MPS** — the biggest unknown, now retired. Checkpoint `hf-hub:imageomics/bioclip` loaded in 60s, encoded 4 images to 512-dim float32, all finite.
+
+**Full encode: 146 images in 9.7s (0.07 s/img)** -> `season_first_pass/embeddings.npy` (146, 512) + `embeddings_index.csv`. New script `season_first_pass/embed_bioclip.py` (run via `uv run --project ~/VSCode/Repos/biobench python ...`; `--limit N` is the smoke-test mode).
+
+**RESULT — BioCLIP embeddings trace the growing season, with no labels involved.**
+- PCA of the L2-normalised embeddings: **PC1 21.9%, PC2 11.9% (33.8% total)**.
+- **Spearman vs day-of-year: PC1 rho -0.569 (p=6.5e-14), PC2 rho +0.558 (p=2.4e-13).**
+- `fig1_season.png` — points sweep from May (bottom-centre) rightward and up through summer to September (upper-left): a continuous seasonal trajectory.
+- `fig2_stages.png` — same projection, 7 small multiples, one per stage. Stages occupy **distinct, contiguous, correctly-ordered** regions of the arc: Submerged bottom-left -> Floating Leaf along the bottom -> Emergent Leaf up the right -> Flowering top-right -> Seed Producing / Shattering upper middle -> Senescence upper-left.
+
+**Figure design choices (deliberate, defensible):** faceted small multiples rather than one colour per stage, because the labels are MULTI-label — a date tagged "Flowering + Seed Producing" has no single colour and would have to be silently truncated to be drawn as one; faceting lets it appear in both panels, which is what the data says. Day-of-year uses a single-hue sequential blue ramp (ordered magnitude), clipped at the step that still clears 2:1 contrast so early-season points stay visible.
+
+**CAVEATS — carry these with the figure:**
+1. **The arc is partly the "arch / horseshoe effect"**, a known artifact of PCA on data with one dominant gradient (familiar from ecological ordination). It is evidence that a single strong 1-D gradient dominates; the curvature itself is NOT a second biological axis.
+2. **Season and stage are confounded** — stage is nearly a deterministic function of date here, so it is NOT yet shown that BioCLIP responds to plant morphology rather than correlated seasonal cues (water colour, illumination, sun angle, vegetation density). The time-of-day stability check on the 438 is what would probe this.
+3. PC1+PC2 are only 33.8% of variance — the 2-D view is a shadow of 512-D.
+4. Spearman on individual PCs **understates** the relationship, because the arc is non-monotonic (PC1 rises then falls across the season). Those correlations are a floor, not a ceiling.
+5. PCA is fit on all 146 including holdout — legitimate (it uses no labels) but transductive; state it plainly if asked.
+
+**HOW TO PHRASE THE RESULT.** Do NOT say labelling was "preprocessing" — it implies labels fed the layout and invites a circularity objection. They did not: positions were fixed by `model.encode_image()` on pixels alone, and labels were applied afterwards purely as colour. Also avoid "clustered" (no clustering algorithm was run; PCA is dimensionality reduction, and the figure shows a continuous trajectory, not discrete clusters). Defensible wording:
+> "Frozen BioCLIP embeddings of 146 midday frames — computed with no labels and no fine-tuning — organize into a continuous trajectory corresponding to the 2025 growing season. When coloured by independently-assigned life-stage labels, the seven stages occupy distinct, contiguous, correctly-ordered regions of that trajectory."
+
+**Not yet claimable:** any accuracy number (nothing trained or evaluated), any quantified separation (no cluster metric), or "BioCLIP detects life stage" (only that stage co-varies with recovered structure).
+
+- Next:
+  1. **Leave-one-date-out day-of-year regression on the full 512-d embedding** (~20 min, needs zero extra labels) — converts the figure into one defensible number and avoids both the PCA distortion and the non-monotonicity problem.
+  2. Then `src/biobench/manoomin/` off the fishnet template, date-grouped splits, macro-F1 + bootstrap CIs.
+  3. Optional: re-check the two odd labels (2025-05-20, 2025-08-07).
+  4. Later/dissertation: `--per-date 3` pull (438 imgs) for the time-of-day stability component.
